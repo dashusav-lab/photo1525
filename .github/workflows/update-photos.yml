@@ -3,14 +3,11 @@ name: Update photo manifest
 on:
   push:
     branches: [main]
-    paths:
-      - '**/*.jpg'
-      - '**/*.jpeg'
-      - '**/*.png'
-      - '**/*.webp'
-      - '**/*.gif'
-      - '.github/workflows/update-photos.yml'
   workflow_dispatch:
+
+concurrency:
+  group: photo-manifest
+  cancel-in-progress: true
 
 permissions:
   contents: write
@@ -29,7 +26,7 @@ jobs:
           import json
           from pathlib import Path
 
-          extensions = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
+          extensions = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif"}
           excluded = {".git", ".github"}
 
           photos = []
@@ -41,11 +38,20 @@ jobs:
               if path.suffix.lower() in extensions:
                   photos.append(path.as_posix())
 
-          photos.sort(key=str.casefold)
+          import subprocess
+
+          added = {}
+          for path in photos:
+              timestamp = subprocess.check_output([
+                  "git", "log", "-1", "--diff-filter=A", "--no-renames",
+                  "--format=%ct", "--", path
+              ], text=True).strip()
+              added[path] = int(timestamp or 0)
+          photos.sort(key=lambda p: (-added[p], p.casefold(), p))
 
           with open("photos.json", "w", encoding="utf-8") as f:
               json.dump(
-                  {"generated": "auto", "photos": photos},
+                  {"generated": "newest-first", "photos": photos},
                   f,
                   ensure_ascii=False,
                   indent=2
