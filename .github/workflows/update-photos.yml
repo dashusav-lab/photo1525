@@ -49,9 +49,45 @@ jobs:
               added[path] = int(timestamp or 0)
           photos.sort(key=lambda p: (-added[p], p.casefold(), p))
 
+          # Снимок файлов из Git: изменение содержимого под тем же именем
+          # тоже меняет fingerprint, а неизменная галерея не создаёт лишний коммит.
+          import hashlib
+          import re
+          tree = subprocess.check_output(["git", "ls-tree", "-r", "-z", "HEAD"])
+          blobs = {}
+          for entry in tree.split(b"\0"):
+              if not entry:
+                  continue
+              metadata, filename = entry.split(b"\t", 1)
+              blobs[filename.decode("utf-8")] = metadata.split()[2].decode("ascii")
+
+          fingerprint = hashlib.sha256(json.dumps(
+              [(path, blobs[path]) for path in photos],
+              ensure_ascii=False, separators=(",", ":")
+          ).encode("utf-8")).hexdigest()
+
+          previous = {}
+          try:
+              previous = json.loads(Path("photos.json").read_text(encoding="utf-8"))
+              if not isinstance(previous, dict):
+                  previous = {}
+          except (OSError, ValueError):
+              pass
+
+          revision = subprocess.check_output(
+              ["git", "rev-parse", "HEAD"], text=True
+          ).strip()
+          previous_revision = previous.get("revision")
+          if (previous.get("fingerprint") == fingerprint
+                  and previous.get("photos") == photos
+                  and isinstance(previous_revision, str)
+                  and re.fullmatch(r"[a-f0-9]{40}", previous_revision)):
+              revision = previous_revision
+
           with open("photos.json", "w", encoding="utf-8") as f:
               json.dump(
-                  {"generated": "newest-first", "photos": photos},
+                  {"generated": "newest-first", "revision": revision,
+                   "fingerprint": fingerprint, "photos": photos},
                   f,
                   ensure_ascii=False,
                   indent=2
